@@ -62,3 +62,5 @@ backups/
 script.js
 script.cjs
 repomix.config.json
+# Prisma Client generated locally (npm run build / prisma generate)
+/src/generated/prisma/
