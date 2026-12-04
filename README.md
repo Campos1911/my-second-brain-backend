@@ -189,3 +189,9 @@ O repositório está organizado de forma clara, separando as responsabilidades d
     npm run dev
     ```
     Abra `http://localhost:3000` no seu navegador para utilizar a aplicação.
+
+---
+
+## 📄 Licença
+
+Distribuído sob a licença [MIT](LICENSE).
