@@ -27,14 +27,15 @@ export class TransactionsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Constrói a cláusula WHERE de forma dinâmica compartilhada entre a listagem e o resumo.
+   * Constrói a cláusula WHERE de forma dinâmica compartilhada entre listagem, resumo e breakdown.
    */
   private buildWhereClause(
     userId: string,
     month?: number,
     year?: number,
     categoryIds?: string | string[],
-    paymentMethod?: 'DEBIT' | 'CREDIT', // Novo filtro adicionado à assinatura do método helper
+    paymentMethod?: 'DEBIT' | 'CREDIT',
+    search?: string,
   ): Prisma.TransactionWhereInput {
     const whereClause: Prisma.TransactionWhereInput = {
       userId,
@@ -68,6 +69,18 @@ export class TransactionsService {
 
     if (paymentMethod) {
       whereClause.paymentMethod = paymentMethod;
+    }
+
+    const normalizedSearch = search?.trim();
+    if (normalizedSearch) {
+      whereClause.OR = [
+        { description: { contains: normalizedSearch, mode: 'insensitive' } },
+        {
+          category: {
+            name: { contains: normalizedSearch, mode: 'insensitive' },
+          },
+        },
+      ];
     }
 
     return whereClause;
@@ -110,7 +123,8 @@ export class TransactionsService {
     month?: number,
     year?: number,
     categoryIds?: string | string[],
-    paymentMethod?: 'DEBIT' | 'CREDIT', // Novo filtro de método de pagamento
+    paymentMethod?: 'DEBIT' | 'CREDIT',
+    search?: string,
   ) {
     const skip = (page - 1) * limit;
     const whereClause = this.buildWhereClause(
@@ -119,6 +133,7 @@ export class TransactionsService {
       year,
       categoryIds,
       paymentMethod,
+      search,
     );
 
     const [total, data] = await Promise.all([
@@ -144,7 +159,7 @@ export class TransactionsService {
 
   /**
    * Retorna o resumo financeiro (Entradas, Saídas e Saldo) aplicando os filtros
-   * selecionados (incluindo o método de pagamento se fornecido).
+   * selecionados (incluindo o método de pagamento e busca, quando fornecidos).
    */
   async getSummary(
     userId: string,
@@ -152,6 +167,7 @@ export class TransactionsService {
     year?: number,
     categoryIds?: string | string[],
     paymentMethod?: 'DEBIT' | 'CREDIT',
+    search?: string,
   ) {
     const whereClause = this.buildWhereClause(
       userId,
@@ -159,6 +175,7 @@ export class TransactionsService {
       year,
       categoryIds,
       paymentMethod,
+      search,
     );
 
     // Executa duas agregações simples no banco de dados
@@ -192,6 +209,64 @@ export class TransactionsService {
       expense: expense.toNumber(),
       balance: balance.toNumber(),
     };
+  }
+
+  async getCategoryBreakdown(
+    userId: string,
+    month?: number,
+    year?: number,
+    categoryIds?: string | string[],
+    paymentMethod?: 'DEBIT' | 'CREDIT',
+    search?: string,
+  ) {
+    const whereClause = this.buildWhereClause(
+      userId,
+      month,
+      year,
+      categoryIds,
+      paymentMethod,
+      search,
+    );
+
+    const grouped = await this.prisma.transaction.groupBy({
+      by: ['categoryId'],
+      where: whereClause,
+      _sum: { amount: true },
+      _count: { _all: true },
+    });
+
+    if (grouped.length === 0) {
+      return { data: [] };
+    }
+
+    const categoryIdsFromGroup = grouped.map((item) => item.categoryId);
+    const categories = await this.prisma.category.findMany({
+      where: { id: { in: categoryIdsFromGroup } },
+      select: { id: true, name: true, type: true },
+    });
+
+    const categoriesById = new Map(
+      categories.map((category) => [category.id, category]),
+    );
+
+    const data = grouped
+      .map((item) => {
+        const category = categoriesById.get(item.categoryId);
+        const total = item._sum.amount
+          ? new Prisma.Decimal(item._sum.amount).toNumber()
+          : 0;
+
+        return {
+          categoryId: item.categoryId,
+          categoryName: category?.name ?? 'Categoria removida',
+          categoryType: category?.type ?? 'EXPENSE',
+          total,
+          count: item._count._all,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+
+    return { data };
   }
 
   async findOne(id: string, userId: string) {

@@ -81,6 +81,19 @@ export class TransactionsController {
     enum: ['DEBIT', 'CREDIT'],
     description: 'Filtrar por método de pagamento',
   })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    type: String,
+    description:
+      'Busca textual por descrição ou nome da categoria (case-insensitive)',
+  })
+  @ApiQuery({
+    name: 'q',
+    required: false,
+    type: String,
+    description: 'Alias para search',
+  })
   @ApiResponse({
     status: 200,
     description: 'Retorna a lista paginada de transações.',
@@ -93,6 +106,8 @@ export class TransactionsController {
     @Query('year', new ParseIntPipe({ optional: true })) year?: number,
     @Query('categoryIds') categoryIds?: string | string[],
     @Query('paymentMethod') paymentMethod?: string,
+    @Query('search') search?: string,
+    @Query('q') q?: string,
   ) {
     this.validatePaymentMethodQuery(paymentMethod);
 
@@ -104,6 +119,7 @@ export class TransactionsController {
       year,
       categoryIds,
       paymentMethod as 'DEBIT' | 'CREDIT' | undefined,
+      search ?? q,
     );
   }
 
@@ -124,6 +140,14 @@ export class TransactionsController {
     required: false,
     enum: ['DEBIT', 'CREDIT'],
   })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    type: String,
+    description:
+      'Busca textual por descrição ou nome da categoria (case-insensitive)',
+  })
+  @ApiQuery({ name: 'q', required: false, type: String, description: 'Alias para search' })
   @ApiResponse({
     status: 200,
     description: 'Retorna os consolidados de receita, despesa e saldo.',
@@ -134,6 +158,8 @@ export class TransactionsController {
     @Query('year', new ParseIntPipe({ optional: true })) year?: number,
     @Query('categoryIds') categoryIds?: string | string[],
     @Query('paymentMethod') paymentMethod?: string,
+    @Query('search') search?: string,
+    @Query('q') q?: string,
   ) {
     this.validatePaymentMethodQuery(paymentMethod);
 
@@ -143,6 +169,58 @@ export class TransactionsController {
       year,
       categoryIds,
       paymentMethod as 'DEBIT' | 'CREDIT' | undefined,
+      search ?? q,
+    );
+  }
+
+  @Get('category-breakdown')
+  @ApiOperation({
+    summary: 'Exibir distribuição agregada de transações por categoria',
+  })
+  @ApiQuery({ name: 'month', required: false, type: Number, example: 3 })
+  @ApiQuery({ name: 'year', required: false, type: Number, example: 2024 })
+  @ApiQuery({
+    name: 'categoryIds',
+    required: false,
+    type: String,
+    description: 'Filtrar por categorias (CSV)',
+  })
+  @ApiQuery({
+    name: 'paymentMethod',
+    required: false,
+    enum: ['DEBIT', 'CREDIT'],
+  })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    type: String,
+    description:
+      'Busca textual por descrição ou nome da categoria (case-insensitive)',
+  })
+  @ApiQuery({ name: 'q', required: false, type: String, description: 'Alias para search' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Retorna totais agregados por categoria respeitando os filtros informados.',
+  })
+  async getCategoryBreakdown(
+    @GetCurrentUserId() userId: string,
+    @Query('month', new ParseIntPipe({ optional: true })) month?: number,
+    @Query('year', new ParseIntPipe({ optional: true })) year?: number,
+    @Query('categoryIds') categoryIds?: string | string[],
+    @Query('paymentMethod') paymentMethod?: string,
+    @Query('search') search?: string,
+    @Query('q') q?: string,
+  ) {
+    this.validatePaymentMethodQuery(paymentMethod);
+
+    return this.transactionsService.getCategoryBreakdown(
+      userId,
+      month,
+      year,
+      categoryIds,
+      paymentMethod as 'DEBIT' | 'CREDIT' | undefined,
+      search ?? q,
     );
   }
 
