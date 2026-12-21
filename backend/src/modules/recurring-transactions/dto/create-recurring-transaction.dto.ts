@@ -6,22 +6,22 @@ import {
   IsUUID,
   IsDateString,
   IsNotEmpty,
+  IsInt,
+  Min,
+  ValidateIf,
 } from 'class-validator';
-import {
-  RecurrenceFrequency,
-  PaymentMethod,
-} from '../../../generated/prisma/client';
+import { PaymentMethod } from '../../../generated/prisma/client';
 
 export class CreateRecurringTransactionDto {
   /**
-   * Valor de cada ocorrência financeira automática gerada.
+   * Valor de cada lançamento gerado para o padrão.
    * @example 99.90
    */
   @IsNumber({ maxDecimalPlaces: 2 })
   amount!: number;
 
   /**
-   * Descrição para identificação no painel de recorrências.
+   * Descrição do gasto padrão (ex.: Aluguel, Salário).
    * @example "Assinatura do Streaming de Vídeo"
    */
   @IsString()
@@ -29,26 +29,21 @@ export class CreateRecurringTransactionDto {
   description!: string;
 
   /**
-   * Frequência do agendamento (DAILY, WEEKLY, BIWEEKLY, MONTHLY, YEARLY).
-   * @example "MONTHLY"
-   */
-  @IsEnum(RecurrenceFrequency)
-  frequency!: RecurrenceFrequency;
-
-  /**
-   * Data do primeiro lançamento automático (Formato ISO).
+   * Data de início (mês/ano de referência) no formato ISO.
    * @example "2024-04-01T00:00:00.000Z"
    */
   @IsDateString()
   startDate!: string;
 
   /**
-   * Data final opcional do ciclo de cobrança automática.
-   * @example "2025-04-01T00:00:00.000Z"
+   * Duração em meses. Nulo/omitido = sem término.
+   * @example 12
    */
-  @IsDateString()
   @IsOptional()
-  endDate?: string;
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @IsInt()
+  @Min(1)
+  durationMonths?: number | null;
 
   /**
    * ID único da categoria vinculada.
@@ -58,8 +53,8 @@ export class CreateRecurringTransactionDto {
   categoryId!: string;
 
   /**
-   * Canal de pagamento que será emulado (DEBIT ou CREDIT).
-   * @example "CREDIT"
+   * Canal de pagamento (DEBIT ou CREDIT).
+   * @example "DEBIT"
    */
   @IsEnum(PaymentMethod)
   @IsOptional()

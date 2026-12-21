@@ -16,6 +16,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { RecurringTransactionsService } from './recurring-transactions.service';
 import { CreateRecurringTransactionDto } from './dto/create-recurring-transaction.dto';
 import { UpdateRecurringTransactionDto } from './dto/update-recurring-transaction.dto';
+import { LaunchRecurringTransactionsDto } from './dto/launch-recurring-transactions.dto';
 import { GetCurrentUserId } from '../../common/decorators/get-current-user-id.decorator';
 import {
   ApiTags,
@@ -26,7 +27,7 @@ import {
   ApiParam,
 } from '@nestjs/swagger';
 
-@ApiTags('Recorrência Financeira')
+@ApiTags('Gastos Padrões do Mês')
 @ApiBearerAuth('access-token')
 @Controller('recurring-transactions')
 @UseGuards(AuthGuard('jwt'))
@@ -38,11 +39,11 @@ export class RecurringTransactionsController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
-    summary: 'Cadastrar novo agendamento de transação recorrente',
+    summary: 'Cadastrar novo gasto padrão mensal',
   })
   @ApiResponse({
     status: 201,
-    description: 'Recorrência salva e agendamento ativo.',
+    description: 'Gasto padrão salvo com sucesso.',
   })
   async create(
     @GetCurrentUserId() userId: string,
@@ -51,11 +52,28 @@ export class RecurringTransactionsController {
     return this.recurringTransactionsService.create(userId, dto);
   }
 
+  @Post('launch')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Lançar/re-lançar gastos padrões no mês selecionado',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Resultado do lançamento. Se needsConfirmation=true, o mês já foi lançado e exige confirm=true para relançar.',
+  })
+  async launch(
+    @GetCurrentUserId() userId: string,
+    @Body() dto: LaunchRecurringTransactionsDto,
+  ) {
+    return this.recurringTransactionsService.launch(userId, dto);
+  }
+
   @Get()
-  @ApiOperation({ summary: 'Listar agendamentos recorrentes cadastrados' })
+  @ApiOperation({ summary: 'Listar gastos padrões cadastrados' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiResponse({ status: 200, description: 'Retorna a lista de recorrências.' })
+  @ApiResponse({ status: 200, description: 'Retorna a lista de gastos padrões.' })
   async findAll(
     @GetCurrentUserId() userId: string,
     @Query('page', new ParseIntPipe({ optional: true })) page?: number,
@@ -66,30 +84,30 @@ export class RecurringTransactionsController {
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Obter detalhes de uma configuração de recorrência',
+    summary: 'Obter detalhes de um gasto padrão',
   })
   @ApiParam({
     name: 'id',
-    description: 'ID da recorrência (UUID)',
+    description: 'ID do gasto padrão (UUID)',
     type: String,
   })
-  @ApiResponse({ status: 200, description: 'Recorrência encontrada.' })
+  @ApiResponse({ status: 200, description: 'Gasto padrão encontrado.' })
   async findOne(@Param('id') id: string, @GetCurrentUserId() userId: string) {
     return this.recurringTransactionsService.findOne(id, userId);
   }
 
   @Patch(':id')
   @ApiOperation({
-    summary: 'Atualizar configuração ou pausar/ativar recorrência',
+    summary: 'Atualizar ou pausar/ativar gasto padrão',
   })
   @ApiParam({
     name: 'id',
-    description: 'ID da recorrência (UUID)',
+    description: 'ID do gasto padrão (UUID)',
     type: String,
   })
   @ApiResponse({
     status: 200,
-    description: 'Recorrência atualizada com sucesso.',
+    description: 'Gasto padrão atualizado com sucesso.',
   })
   async update(
     @Param('id') id: string,
@@ -102,16 +120,16 @@ export class RecurringTransactionsController {
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Excluir definitivamente e inativar o motor recorrente',
+    summary: 'Excluir gasto padrão',
   })
   @ApiParam({
     name: 'id',
-    description: 'ID da recorrência (UUID)',
+    description: 'ID do gasto padrão (UUID)',
     type: String,
   })
   @ApiResponse({
     status: 200,
-    description: 'Recorrência removida de forma lógica.',
+    description: 'Gasto padrão removido de forma lógica.',
   })
   async remove(@Param('id') id: string, @GetCurrentUserId() userId: string) {
     return this.recurringTransactionsService.remove(id, userId);
