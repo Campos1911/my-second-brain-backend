@@ -2,11 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { RecurringTransactionsService } from './recurring-transactions.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotFoundException } from '@nestjs/common';
-import {
-  Prisma,
-  RecurrenceFrequency,
-  PaymentMethod,
-} from '../../generated/prisma/client';
+import { Prisma, PaymentMethod } from '../../generated/prisma/client';
 
 const mockPrismaService = {
   recurringTransaction: {
@@ -21,9 +17,11 @@ const mockPrismaService = {
   },
   transaction: {
     create: jest.fn(),
+    createMany: jest.fn(),
+    count: jest.fn(),
+    deleteMany: jest.fn(),
   },
   $transaction: jest.fn(async (callback) => {
-    // Simula o comportamento de uma transação do Prisma executando a callback
     return await callback(mockPrismaService);
   }),
 };
@@ -56,13 +54,13 @@ describe('RecurringTransactionsService', () => {
     const dto = {
       amount: 55.9,
       description: 'Netflix',
-      frequency: RecurrenceFrequency.MONTHLY,
       startDate: '2024-01-10T00:00:00.000Z',
+      durationMonths: 12,
       categoryId: 'category-1',
       paymentMethod: PaymentMethod.CREDIT,
     };
 
-    it('deve cadastrar uma recorrência com sucesso ao validar a categoria', async () => {
+    it('deve cadastrar um gasto padrão com duração em meses', async () => {
       prisma.category.findFirst.mockResolvedValue({
         id: dto.categoryId,
         name: 'Assinaturas',
@@ -73,10 +71,8 @@ describe('RecurringTransactionsService', () => {
         id: 'recurrence-1',
         amount: new Prisma.Decimal(dto.amount),
         description: dto.description,
-        frequency: dto.frequency,
         startDate: new Date(dto.startDate),
-        endDate: null,
-        nextDate: new Date(dto.startDate),
+        durationMonths: 12,
         isActive: true,
         paymentMethod: dto.paymentMethod,
         categoryId: dto.categoryId,
@@ -94,10 +90,31 @@ describe('RecurringTransactionsService', () => {
           deletedAt: null,
         },
       });
+      expect(prisma.recurringTransaction.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            durationMonths: 12,
+            description: 'Netflix',
+          }),
+        }),
+      );
       expect(result).toEqual(expectedRecord);
     });
 
-    it('deve lançar NotFoundException se a categoria não existir ou for inativa', async () => {
+    it('deve cadastrar um gasto padrão sem término (durationMonths null)', async () => {
+      prisma.category.findFirst.mockResolvedValue({ id: dto.categoryId });
+      prisma.recurringTransaction.create.mockResolvedValue({ id: 'r1' });
+
+      await service.create(userId, { ...dto, durationMonths: null });
+
+      expect(prisma.recurringTransaction.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ durationMonths: null }),
+        }),
+      );
+    });
+
+    it('deve lançar NotFoundException se a categoria não existir ou for inacessível', async () => {
       prisma.category.findFirst.mockResolvedValue(null);
 
       await expect(service.create(userId, dto)).rejects.toThrow(
@@ -107,127 +124,150 @@ describe('RecurringTransactionsService', () => {
     });
   });
 
-  describe('calculateNextDate (Cálculo de Períodos)', () => {
-    it('deve incrementar corretamente um dia na recorrência DAILY', () => {
-      const baseDate = new Date('2024-03-01T10:00:00Z');
-      const nextDate = service['calculateNextDate'](
-        baseDate,
-        RecurrenceFrequency.DAILY,
-      );
-      expect(nextDate.toISOString()).toBe('2024-03-02T10:00:00.000Z');
+  describe('isEligibleForMonth', () => {
+    it('deve considerar elegível quando dentro da duração', () => {
+      const start = new Date('2026-01-01T00:00:00.000Z');
+      expect(service.isEligibleForMonth(start, 3, 1, 2026)).toBe(true);
+      expect(service.isEligibleForMonth(start, 3, 3, 2026)).toBe(true);
+      expect(service.isEligibleForMonth(start, 3, 4, 2026)).toBe(false);
     });
 
-    it('deve adicionar um mês na recorrência MONTHLY', () => {
-      const baseDate = new Date('2024-01-15T00:00:00Z');
-      const nextDate = service['calculateNextDate'](
-        baseDate,
-        RecurrenceFrequency.MONTHLY,
-      );
-      expect(nextDate.toISOString()).toBe('2024-02-15T00:00:00.000Z');
+    it('deve considerar elegível sem término a partir do início', () => {
+      const start = new Date('2026-01-01T00:00:00.000Z');
+      expect(service.isEligibleForMonth(start, null, 12, 2030)).toBe(true);
+      expect(service.isEligibleForMonth(start, null, 12, 2025)).toBe(false);
     });
 
-    it('deve lidar com anos bissextos na recorrência YEARLY', () => {
-      const baseDate = new Date('2024-02-29T00:00:00Z'); // Ano Bissexto
-      const nextDate = service['calculateNextDate'](
-        baseDate,
-        RecurrenceFrequency.YEARLY,
-      );
-      expect(nextDate.getUTCFullYear()).toBe(2025);
-      // Como 2025 não é bissexto, o JS ajusta automaticamente para o dia válido (ex: 1 de março)
+    it('não deve ser elegível antes do início', () => {
+      const start = new Date('2026-06-01T00:00:00.000Z');
+      expect(service.isEligibleForMonth(start, null, 5, 2026)).toBe(false);
     });
   });
 
-  describe('handleRecurringTransactionsCron (Motor Agendador)', () => {
-    it('deve registrar log e encerrar se não houver agendamentos pendentes', async () => {
+  describe('launch', () => {
+    const userId = 'user-1';
+
+    it('deve lançar gastos elegíveis no mês alvo', async () => {
+      prisma.transaction.count.mockResolvedValue(0);
+      prisma.recurringTransaction.findMany.mockResolvedValue([
+        {
+          id: 'p1',
+          amount: new Prisma.Decimal(100),
+          description: 'Aluguel',
+          startDate: new Date('2026-01-01T00:00:00.000Z'),
+          durationMonths: null,
+          isActive: true,
+          paymentMethod: PaymentMethod.DEBIT,
+          categoryId: 'cat-1',
+          category: { id: 'cat-1', name: 'Moradia', type: 'EXPENSE' },
+        },
+        {
+          id: 'p2',
+          amount: new Prisma.Decimal(5000),
+          description: 'Salário',
+          startDate: new Date('2026-01-01T00:00:00.000Z'),
+          durationMonths: 2,
+          isActive: true,
+          paymentMethod: PaymentMethod.DEBIT,
+          categoryId: 'cat-2',
+          category: { id: 'cat-2', name: 'Salário', type: 'INCOME' },
+        },
+      ]);
+      prisma.transaction.createMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.launch(userId, {
+        month: 3,
+        year: 2026,
+        confirm: false,
+      });
+
+      expect(result.needsConfirmation).toBe(false);
+      expect(result.created).toBe(1);
+      expect(prisma.transaction.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            description: 'Aluguel',
+            recurringTransactionId: 'p1',
+            date: new Date(Date.UTC(2026, 2, 1, 0, 0, 0, 0)),
+          }),
+        ],
+      });
+    });
+
+    it('deve pedir confirmação quando mês já foi lançado', async () => {
+      prisma.transaction.count.mockResolvedValue(2);
+
+      const result = await service.launch(userId, {
+        month: 3,
+        year: 2026,
+        confirm: false,
+      });
+
+      expect(result).toEqual({
+        needsConfirmation: true,
+        created: 0,
+        removed: 0,
+        existingCount: 2,
+        month: 3,
+        year: 2026,
+      });
+      expect(prisma.recurringTransaction.findMany).not.toHaveBeenCalled();
+      expect(prisma.transaction.createMany).not.toHaveBeenCalled();
+    });
+
+    it('deve relançar (remover antigos e recriar) quando confirmado', async () => {
+      prisma.transaction.count.mockResolvedValue(2);
+      prisma.recurringTransaction.findMany.mockResolvedValue([
+        {
+          id: 'p1',
+          amount: new Prisma.Decimal(150),
+          description: 'Internet',
+          startDate: new Date('2026-01-01T00:00:00.000Z'),
+          durationMonths: null,
+          isActive: true,
+          paymentMethod: PaymentMethod.DEBIT,
+          categoryId: 'cat-1',
+          category: { id: 'cat-1', name: 'Casa', type: 'EXPENSE' },
+        },
+      ]);
+      prisma.transaction.deleteMany.mockResolvedValue({ count: 2 });
+      prisma.transaction.createMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.launch(userId, {
+        month: 3,
+        year: 2026,
+        confirm: true,
+      });
+
+      expect(prisma.transaction.deleteMany).toHaveBeenCalledWith({
+        where: {
+          userId,
+          recurringTransactionId: { not: null },
+          date: {
+            gte: new Date(Date.UTC(2026, 2, 1, 0, 0, 0, 0)),
+            lt: new Date(Date.UTC(2026, 3, 1, 0, 0, 0, 0)),
+          },
+        },
+      });
+      expect(result).toMatchObject({
+        needsConfirmation: false,
+        created: 1,
+        removed: 2,
+      });
+    });
+
+    it('não deve criar transações quando não há padrões elegíveis', async () => {
+      prisma.transaction.count.mockResolvedValue(0);
       prisma.recurringTransaction.findMany.mockResolvedValue([]);
 
-      const loggerSpy = jest.spyOn(service['logger'], 'log');
-
-      await service.handleRecurringTransactionsCron();
-
-      expect(prisma.recurringTransaction.findMany).toHaveBeenCalled();
-      expect(loggerSpy).toHaveBeenCalledWith(
-        'Nenhuma transação recorrente pendente para processar.',
-      );
-    });
-
-    it('deve processar pendências pendentes, gerar transação física e recalcular a data de disparo', async () => {
-      const pendingRecurrence = {
-        id: 'recurrence-1',
-        amount: new Prisma.Decimal(99.9),
-        description: 'Assinatura',
-        frequency: RecurrenceFrequency.MONTHLY,
-        startDate: new Date('2024-01-01T00:00:00Z'),
-        endDate: null,
-        nextDate: new Date('2024-02-01T00:00:00Z'),
-        isActive: true,
-        paymentMethod: PaymentMethod.CREDIT,
-        categoryId: 'category-1',
-        userId: 'user-1',
-      };
-
-      prisma.recurringTransaction.findMany.mockResolvedValue([
-        pendingRecurrence,
-      ]);
-
-      await service.handleRecurringTransactionsCron();
-
-      // 1. Deve abrir transação e criar a transação física simulada
-      expect(prisma.$transaction).toHaveBeenCalled();
-      expect(prisma.transaction.create).toHaveBeenCalledWith({
-        data: {
-          amount: pendingRecurrence.amount,
-          description: `[Recorrente] ${pendingRecurrence.description}`,
-          date: pendingRecurrence.nextDate,
-          categoryId: pendingRecurrence.categoryId,
-          userId: pendingRecurrence.userId,
-          paymentMethod: pendingRecurrence.paymentMethod,
-          recurringTransactionId: pendingRecurrence.id,
-        },
+      const result = await service.launch(userId, {
+        month: 3,
+        year: 2026,
+        confirm: false,
       });
 
-      // 2. Deve atualizar a data de disparo no agendamento base
-      const expectedNewNextDate = new Date('2024-03-01T00:00:00.000Z');
-      expect(prisma.recurringTransaction.update).toHaveBeenCalledWith({
-        where: { id: pendingRecurrence.id },
-        data: {
-          nextDate: expectedNewNextDate,
-          isActive: true, // Continua ativo pois não possui data de término
-        },
-      });
-    });
-
-    it('deve desativar o agendamento se o próximo cálculo ultrapassar a data limite (endDate)', async () => {
-      const recurrenceWithEnd = {
-        id: 'recurrence-expires',
-        amount: new Prisma.Decimal(120.0),
-        description: 'Parcelamento Termina Hoje',
-        frequency: RecurrenceFrequency.MONTHLY,
-        startDate: new Date('2024-01-01T00:00:00Z'),
-        endDate: new Date('2024-02-15T00:00:00Z'), // Data limite inferior ao próximo ciclo esperado (março)
-        nextDate: new Date('2024-02-01T00:00:00Z'),
-        isActive: true,
-        paymentMethod: PaymentMethod.DEBIT,
-        categoryId: 'category-1',
-        userId: 'user-1',
-      };
-
-      prisma.recurringTransaction.findMany.mockResolvedValue([
-        recurrenceWithEnd,
-      ]);
-
-      await service.handleRecurringTransactionsCron();
-
-      expect(prisma.transaction.create).toHaveBeenCalled();
-
-      // O próximo cálculo seria 2024-03-01, que é maior que o endDate (2024-02-15), logo, isActive deve ser false
-      expect(prisma.recurringTransaction.update).toHaveBeenCalledWith({
-        where: { id: recurrenceWithEnd.id },
-        data: {
-          nextDate: new Date('2024-03-01T00:00:00.000Z'),
-          isActive: false, // Foi desativado pelo limite do contrato
-        },
-      });
+      expect(result.created).toBe(0);
+      expect(prisma.transaction.createMany).not.toHaveBeenCalled();
     });
   });
 });

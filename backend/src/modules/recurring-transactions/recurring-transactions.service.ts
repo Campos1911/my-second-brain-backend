@@ -4,29 +4,27 @@ import {
   NotFoundException,
   InternalServerErrorException,
 } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
-import {
-  RecurringTransaction,
-  RecurrenceFrequency,
-  Prisma,
-} from '../../generated/prisma/client';
+import { Prisma } from '../../generated/prisma/client';
 import { CreateRecurringTransactionDto } from './dto/create-recurring-transaction.dto';
 import { UpdateRecurringTransactionDto } from './dto/update-recurring-transaction.dto';
+import { LaunchRecurringTransactionsDto } from './dto/launch-recurring-transactions.dto';
+
+type StandardTransactionWithCategory = Prisma.RecurringTransactionGetPayload<{
+  select: typeof RecurringTransactionsService.prototype.recurringSelect;
+}>;
 
 @Injectable()
 export class RecurringTransactionsService {
   private readonly logger = new Logger(RecurringTransactionsService.name);
 
   // Filtro de seleção padrão para as rotas CRUD externas
-  private readonly recurringSelect: Prisma.RecurringTransactionSelect = {
+  readonly recurringSelect = {
     id: true,
     amount: true,
     description: true,
-    frequency: true,
     startDate: true,
-    endDate: true,
-    nextDate: true,
+    durationMonths: true,
     isActive: true,
     paymentMethod: true,
     categoryId: true,
@@ -37,7 +35,7 @@ export class RecurringTransactionsService {
         type: true,
       },
     },
-  };
+  } satisfies Prisma.RecurringTransactionSelect;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -46,20 +44,7 @@ export class RecurringTransactionsService {
   // ==========================================
 
   async create(userId: string, dto: CreateRecurringTransactionDto) {
-    // Valida se a categoria informada existe, pertence ao usuário ou é global, e se não está apagada
-    const category = await this.prisma.category.findFirst({
-      where: {
-        id: dto.categoryId,
-        OR: [{ userId }, { userId: null }],
-        deletedAt: null,
-      },
-    });
-
-    if (!category) {
-      throw new NotFoundException(
-        'A categoria especificada não existe ou está inacessível.',
-      );
-    }
+    await this.ensureCategoryAccessible(userId, dto.categoryId);
 
     try {
       const parsedStartDate = new Date(dto.startDate);
@@ -67,11 +52,9 @@ export class RecurringTransactionsService {
       return await this.prisma.recurringTransaction.create({
         data: {
           amount: new Prisma.Decimal(dto.amount),
-          description: dto.description,
-          frequency: dto.frequency,
+          description: dto.description.trim(),
           startDate: parsedStartDate,
-          endDate: dto.endDate ? new Date(dto.endDate) : null,
-          nextDate: parsedStartDate, // A primeira transação aguarda a data de início
+          durationMonths: this.normalizeDurationMonths(dto.durationMonths),
           paymentMethod: dto.paymentMethod,
           userId,
           categoryId: dto.categoryId,
@@ -81,7 +64,7 @@ export class RecurringTransactionsService {
     } catch (error) {
       this.logger.error(error);
       throw new InternalServerErrorException(
-        'Erro interno ao salvar transação recorrente.',
+        'Erro interno ao salvar gasto padrão.',
       );
     }
   }
@@ -126,29 +109,17 @@ export class RecurringTransactionsService {
     });
 
     if (!recurrence) {
-      throw new NotFoundException('Transação recorrente não localizada.');
+      throw new NotFoundException('Gasto padrão não localizado.');
     }
 
     return recurrence;
   }
 
   async update(id: string, userId: string, dto: UpdateRecurringTransactionDto) {
-    // Garante que o registro pertence ao usuário logado antes de alterar
     await this.findOne(id, userId);
 
     if (dto.categoryId) {
-      const category = await this.prisma.category.findFirst({
-        where: {
-          id: dto.categoryId,
-          OR: [{ userId }, { userId: null }],
-          deletedAt: null,
-        },
-      });
-      if (!category) {
-        throw new NotFoundException(
-          'A nova categoria especificada não existe ou está inacessível.',
-        );
-      }
+      await this.ensureCategoryAccessible(userId, dto.categoryId);
     }
 
     const dataToUpdate: Prisma.RecurringTransactionUpdateInput = {};
@@ -156,28 +127,23 @@ export class RecurringTransactionsService {
     if (dto.amount !== undefined)
       dataToUpdate.amount = new Prisma.Decimal(dto.amount);
     if (dto.description !== undefined)
-      dataToUpdate.description = dto.description;
-    if (dto.frequency !== undefined) dataToUpdate.frequency = dto.frequency;
+      dataToUpdate.description = dto.description.trim();
     if (dto.isActive !== undefined) dataToUpdate.isActive = dto.isActive;
     if (dto.paymentMethod !== undefined)
       dataToUpdate.paymentMethod = dto.paymentMethod;
+    if (dto.durationMonths !== undefined) {
+      dataToUpdate.durationMonths = this.normalizeDurationMonths(
+        dto.durationMonths,
+      );
+    }
+    if (dto.startDate !== undefined) {
+      dataToUpdate.startDate = new Date(dto.startDate);
+    }
 
-    // Corrigido: Usando a instrução connect relacional exigida pelo Prisma UpdateInput
     if (dto.categoryId !== undefined) {
       dataToUpdate.category = {
         connect: { id: dto.categoryId },
       };
-    }
-
-    if (dto.startDate !== undefined) {
-      const parsedStartDate = new Date(dto.startDate);
-      dataToUpdate.startDate = parsedStartDate;
-      // Recalcula o próximo disparo se o usuário mudar a data de início de forma explícita
-      dataToUpdate.nextDate = parsedStartDate;
-    }
-
-    if (dto.endDate !== undefined) {
-      dataToUpdate.endDate = dto.endDate ? new Date(dto.endDate) : null;
     }
 
     try {
@@ -188,14 +154,11 @@ export class RecurringTransactionsService {
       });
     } catch (error) {
       this.logger.error(error);
-      throw new InternalServerErrorException(
-        'Erro ao atualizar a recorrência.',
-      );
+      throw new InternalServerErrorException('Erro ao atualizar o gasto padrão.');
     }
   }
 
   async remove(id: string, userId: string) {
-    // Garante que o registro pertence ao usuário antes de alterar
     await this.findOne(id, userId);
 
     try {
@@ -203,129 +166,172 @@ export class RecurringTransactionsService {
         where: { id, userId },
         data: {
           deletedAt: new Date(),
-          isActive: false, // Desativa preventivamente para não rodar pelo Cron Job
+          isActive: false,
         },
       });
-      return { message: 'Transação recorrente removida com sucesso.' };
+      return { message: 'Gasto padrão removido com sucesso.' };
     } catch (error) {
       this.logger.error(error);
-      throw new InternalServerErrorException('Erro ao remover a recorrência.');
+      throw new InternalServerErrorException('Erro ao remover o gasto padrão.');
     }
   }
 
   // ==========================================
-  // MOTOR AGENDADOR (CRON JOB)
+  // LANÇAMENTO MANUAL MENSAL
   // ==========================================
 
-  @Cron(CronExpression.EVERY_DAY_AT_1AM)
-  async handleRecurringTransactionsCron() {
-    this.logger.log('Iniciando varredura diária de transações recorrentes...');
-    const nowUtc = new Date();
+  async launch(userId: string, dto: LaunchRecurringTransactionsDto) {
+    const { month, year, confirm } = dto;
+    const { start, end } = this.getMonthRange(month, year);
 
-    const pendingRecurrences = await this.prisma.recurringTransaction.findMany({
+    const existingCount = await this.countLaunchedTransactionsForMonth(
+      userId,
+      start,
+      end,
+    );
+
+    if (existingCount > 0 && !confirm) {
+      return {
+        needsConfirmation: true,
+        created: 0,
+        removed: 0,
+        existingCount,
+        month,
+        year,
+      };
+    }
+
+    const standards = await this.prisma.recurringTransaction.findMany({
       where: {
-        isActive: true,
+        userId,
         deletedAt: null,
-        nextDate: {
-          lte: nowUtc,
+        isActive: true,
+      },
+      select: this.recurringSelect,
+    });
+
+    const eligible = standards.filter((s) =>
+      this.isEligibleForMonth(s.startDate, s.durationMonths, month, year),
+    );
+
+    try {
+      const result = await this.prisma.$transaction(async (tx) => {
+        let removed = 0;
+
+        if (existingCount > 0 && confirm) {
+          const deleted = await tx.transaction.deleteMany({
+            where: {
+              userId,
+              recurringTransactionId: { not: null },
+              date: {
+                gte: start,
+                lt: end,
+              },
+            },
+          });
+          removed = deleted.count;
+        }
+
+        if (eligible.length === 0) {
+          return { removed, created: 0 };
+        }
+
+        const created = await tx.transaction.createMany({
+          data: eligible.map((s) => ({
+            amount: s.amount,
+            description: s.description,
+            date: start,
+            categoryId: s.categoryId,
+            userId,
+            paymentMethod: s.paymentMethod,
+            recurringTransactionId: s.id,
+          })),
+        });
+
+        return { removed, created: created.count };
+      });
+
+      this.logger.log(
+        `Lançamento de gastos padrões: user=${userId} ${month}/${year} created=${result.created} removed=${result.removed}`,
+      );
+
+      return {
+        needsConfirmation: false,
+        created: result.created,
+        removed: result.removed,
+        existingCount,
+        month,
+        year,
+      };
+    } catch (error) {
+      this.logger.error(error);
+      throw new InternalServerErrorException(
+        'Erro ao lançar gastos padrões do mês.',
+      );
+    }
+  }
+
+  async countLaunchedTransactionsForMonth(
+    userId: string,
+    start: Date,
+    end: Date,
+  ) {
+    return this.prisma.transaction.count({
+      where: {
+        userId,
+        recurringTransactionId: { not: null },
+        date: {
+          gte: start,
+          lt: end,
         },
       },
     });
-
-    if (pendingRecurrences.length === 0) {
-      this.logger.log('Nenhuma transação recorrente pendente para processar.');
-      return;
-    }
-
-    this.logger.log(
-      `Detectadas ${pendingRecurrences.length} recorrências pendentes para execução. Processando...`,
-    );
-
-    let processedCount = 0;
-    let failedCount = 0;
-
-    for (const recurrence of pendingRecurrences) {
-      try {
-        await this.processSingleRecurrence(recurrence, nowUtc);
-        processedCount++;
-      } catch (error) {
-        failedCount++;
-        this.logger.error(
-          `Falha crítica ao processar recorrência ID ${recurrence.id} para o usuário ${recurrence.userId}. Erro:`,
-          error instanceof Error ? error.stack : error,
-        );
-      }
-    }
-
-    this.logger.log(
-      `Varredura concluída. Processadas com sucesso: ${processedCount} | Falhas: ${failedCount}`,
-    );
   }
 
-  private async processSingleRecurrence(
-    recurrence: RecurringTransaction,
-    nowUtc: Date,
-  ) {
-    const nextDate = new Date(recurrence.nextDate);
-    const calculatedNextDate = this.calculateNextDate(
-      nextDate,
-      recurrence.frequency,
-    );
+  isEligibleForMonth(
+    startDate: Date,
+    durationMonths: number | null | undefined,
+    targetMonth: number,
+    targetYear: number,
+  ): boolean {
+    const start = new Date(startDate);
+    const startIndex = start.getUTCFullYear() * 12 + start.getUTCMonth();
+    const targetIndex = targetYear * 12 + (targetMonth - 1);
+    const diff = targetIndex - startIndex;
 
-    const isDeactivating =
-      recurrence.endDate && calculatedNextDate > new Date(recurrence.endDate);
+    if (diff < 0) return false;
+    if (durationMonths == null) return true;
+    return diff < durationMonths;
+  }
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.transaction.create({
-        data: {
-          amount: recurrence.amount,
-          description: `[Recorrente] ${recurrence.description}`,
-          date: nextDate,
-          categoryId: recurrence.categoryId,
-          userId: recurrence.userId,
-          paymentMethod: recurrence.paymentMethod,
-          recurringTransactionId: recurrence.id,
-        },
-      });
+  getMonthRange(month: number, year: number) {
+    const start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
+    const end = new Date(Date.UTC(year, month, 1, 0, 0, 0, 0));
+    return { start, end };
+  }
 
-      await tx.recurringTransaction.update({
-        where: { id: recurrence.id },
-        data: {
-          nextDate: calculatedNextDate,
-          isActive: isDeactivating ? false : true,
-        },
-      });
+  private normalizeDurationMonths(
+    durationMonths: number | null | undefined,
+  ): number | null {
+    if (durationMonths === undefined || durationMonths === null) return null;
+    return durationMonths;
+  }
+
+  private async ensureCategoryAccessible(userId: string, categoryId: string) {
+    const category = await this.prisma.category.findFirst({
+      where: {
+        id: categoryId,
+        OR: [{ userId }, { userId: null }],
+        deletedAt: null,
+      },
     });
 
-    this.logger.log(
-      `Recorrência ID ${recurrence.id} processada. Próxima execução ajustada para: ${calculatedNextDate.toISOString()}`,
-    );
-  }
-
-  private calculateNextDate(
-    currentNextDate: Date,
-    frequency: RecurrenceFrequency,
-  ): Date {
-    const nextDate = new Date(currentNextDate);
-
-    switch (frequency) {
-      case RecurrenceFrequency.DAILY:
-        nextDate.setUTCDate(nextDate.getUTCDate() + 1);
-        break;
-      case RecurrenceFrequency.WEEKLY:
-        nextDate.setUTCDate(nextDate.getUTCDate() + 7);
-        break;
-      case RecurrenceFrequency.BIWEEKLY:
-        nextDate.setUTCDate(nextDate.getUTCDate() + 14);
-        break;
-      case RecurrenceFrequency.MONTHLY:
-        nextDate.setUTCMonth(nextDate.getUTCMonth() + 1);
-        break;
-      case RecurrenceFrequency.YEARLY:
-        nextDate.setUTCFullYear(nextDate.getUTCFullYear() + 1);
-        break;
+    if (!category) {
+      throw new NotFoundException(
+        'A categoria especificada não existe ou está inacessível.',
+      );
     }
 
-    return nextDate;
+    return category;
   }
 }
