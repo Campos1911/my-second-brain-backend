@@ -26,6 +26,14 @@ export class TransactionsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  private parseDateInput(date: string): Date {
+    // Date-only (YYYY-MM-DD) deve ser persistido como UTC meia-noite para evitar deslocamento de dia por fuso.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return new Date(`${date}T00:00:00.000Z`);
+    }
+    return new Date(date);
+  }
+
   /**
    * Constrói a cláusula WHERE de forma dinâmica compartilhada entre listagem, resumo e breakdown.
    */
@@ -102,7 +110,7 @@ export class TransactionsService {
         data: {
           amount: new Prisma.Decimal(dto.amount),
           description: dto.description,
-          date: dto.date ? new Date(dto.date) : new Date(),
+          date: dto.date ? this.parseDateInput(dto.date) : new Date(),
           userId,
           categoryId: dto.categoryId,
           paymentMethod: dto.paymentMethod, // Persiste o método de pagamento no banco
@@ -309,7 +317,7 @@ export class TransactionsService {
         amount:
           dto.amount !== undefined ? new Prisma.Decimal(dto.amount) : undefined,
         description: dto.description,
-        date: dto.date ? new Date(dto.date) : undefined,
+        date: dto.date ? this.parseDateInput(dto.date) : undefined,
         categoryId: dto.categoryId,
         paymentMethod: dto.paymentMethod,
       },

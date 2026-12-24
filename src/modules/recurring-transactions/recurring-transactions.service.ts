@@ -219,6 +219,8 @@ export class RecurringTransactionsService {
         let removed = 0;
 
         if (existingCount > 0 && confirm) {
+          // Remove todos os lançamentos do mês vinculados a padrões (inclusive soft-deletados)
+          // para não deixar lixo/duplicidade oculta ao relançar.
           const deleted = await tx.transaction.deleteMany({
             where: {
               userId,
@@ -276,6 +278,8 @@ export class RecurringTransactionsService {
     start: Date,
     end: Date,
   ) {
+    // Conta qualquer lançamento do mês vinculado a padrão (inclusive soft-deletado)
+    // para evitar recriação duplicada/órfã quando o usuário removeu um lançamento.
     return this.prisma.transaction.count({
       where: {
         userId,
