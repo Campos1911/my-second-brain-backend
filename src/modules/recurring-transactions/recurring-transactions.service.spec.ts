@@ -125,11 +125,11 @@ describe('RecurringTransactionsService', () => {
   });
 
   describe('isEligibleForMonth', () => {
-    it('deve considerar elegível quando dentro da duração', () => {
+    it('deve considerar elegível quando dentro da duração (mês inicial e último mês inclusos)', () => {
       const start = new Date('2026-01-01T00:00:00.000Z');
-      expect(service.isEligibleForMonth(start, 3, 1, 2026)).toBe(true);
-      expect(service.isEligibleForMonth(start, 3, 3, 2026)).toBe(true);
-      expect(service.isEligibleForMonth(start, 3, 4, 2026)).toBe(false);
+      expect(service.isEligibleForMonth(start, 3, 1, 2026)).toBe(true); // mês inicial
+      expect(service.isEligibleForMonth(start, 3, 3, 2026)).toBe(true); // último mês da duração
+      expect(service.isEligibleForMonth(start, 3, 4, 2026)).toBe(false); // mês após duração
     });
 
     it('deve considerar elegível sem término a partir do início', () => {
@@ -215,6 +215,39 @@ describe('RecurringTransactionsService', () => {
       expect(prisma.transaction.createMany).not.toHaveBeenCalled();
     });
 
+    it('deve considerar lançamentos soft-deletados ao decidir confirmação (evita duplicidade oculta)', async () => {
+      // Existe 1 lançamento do mês, mas ele foi soft-deletado pelo usuário.
+      prisma.transaction.count.mockResolvedValue(1);
+
+      const result = await service.launch(userId, {
+        month: 3,
+        year: 2026,
+        confirm: false,
+      });
+
+      // Deve pedir confirmação (não recriar silenciosamente, o que deixaria órfão + duplicado)
+      expect(result).toEqual({
+        needsConfirmation: true,
+        created: 0,
+        removed: 0,
+        existingCount: 1,
+        month: 3,
+        year: 2026,
+      });
+      expect(prisma.transaction.count).toHaveBeenCalledWith({
+        where: {
+          userId,
+          recurringTransactionId: { not: null },
+          date: {
+            gte: new Date(Date.UTC(2026, 2, 1, 0, 0, 0, 0)),
+            lt: new Date(Date.UTC(2026, 3, 1, 0, 0, 0, 0)),
+          },
+        },
+      });
+      expect(prisma.recurringTransaction.findMany).not.toHaveBeenCalled();
+      expect(prisma.transaction.createMany).not.toHaveBeenCalled();
+    });
+
     it('deve relançar (remover antigos e recriar) quando confirmado', async () => {
       prisma.transaction.count.mockResolvedValue(2);
       prisma.recurringTransaction.findMany.mockResolvedValue([
@@ -269,5 +302,18 @@ describe('RecurringTransactionsService', () => {
       expect(result.created).toBe(0);
       expect(prisma.transaction.createMany).not.toHaveBeenCalled();
     });
+
+    it('deve buscar apenas padrões ativos e não deletados (padrão inativo não é lançado)', async () => {
+      prisma.transaction.count.mockResolvedValue(0);
+      prisma.recurringTransaction.findMany.mockResolvedValue([]);
+
+      await service.launch(userId, { month: 3, year: 2026, confirm: false });
+
+      expect(prisma.recurringTransaction.findMany).toHaveBeenCalledWith({
+        where: { userId, deletedAt: null, isActive: true },
+        select: expect.any(Object),
+      });
+    });
+
   });
 });
