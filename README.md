@@ -1,185 +1,155 @@
-# Second Brain Hub
+# My Second Brain — Backend
 
-O **Second Brain Hub** é um ecossistema integrado para organização pessoal estruturado em torno de três domínios principais: **Gestão Financeira** (com lançamentos manuais, automações recorrentes e consolidação de saldos), **Planejamento Fitness** (com controle de fichas de treino, cronômetro de sessões em tempo real, catálogo de exercícios e análise de evolução por gráficos) e **Gestão de Tarefas** (com controle de prioridades, prazos e busca integrada).
+API backend do **My Second Brain**, um projeto pessoal para organização financeira.
 
-O projeto adota uma arquitetura desacoplada, utilizando uma API RESTful modularizada no back-end e um cliente SPA responsivo no front-end.
+Este repositório contém **apenas o backend** (API REST). O frontend é um projeto separado (Next.js) que consome esta API.
 
----
+## Funcionalidades implementadas (produto suportado)
 
-## 🏗️ Arquitetura do Sistema
+Os módulos **suportados e prontos para uso** nesta versão são de **finanças + autenticação**:
 
-O fluxo de dados entre o cliente Next.js, a API NestJS, o mecanismo de agendamento de tarefas (Cron Engine) e o banco de dados relacional PostgreSQL é estruturado da seguinte forma:
+- **Autenticação**: registro de usuário (`POST /users`) e login com JWT (`POST /auth/login`).
+- **Categorias**: CRUD de categorias (receita/despesa), com categorias do usuário e suporte a soft delete.
+- **Transações**: CRUD de transações financeiras manuais, com filtros (mês/ano, categorias, método de pagamento, busca textual), paginação, resumo (`/transactions/summary`) e breakdown por categoria (`/transactions/category-breakdown`).
+- **Gastos padrões (recorrentes)**: CRUD de gastos padrões do mês e lançamento/re-lançamento mensal (`POST /recurring-transactions/launch`).
 
-```mermaid
-graph TD
-    subgraph Client [Front-End: Next.js]
-        UI[User Interface / Tailwind v4]
-        RQ[TanStack Query - Cache State]
-        ZS[Zustand - Active Session State]
-    end
+> Escopo atual do produto: **finanças + autenticação**. O repositório pode conter outros módulos/endpoints em estágio inicial/experimental (ex.: tarefas, fitness, nutrição), mas eles **não fazem parte do produto suportado** nesta versão e não devem ser considerados prontos para uso.
 
-    subgraph Server [Back-End: NestJS]
-        API[API REST Controllers]
-        Guard[Auth Guard / JWT Strategy]
-        Throttle[Throttler Guard - Rate Limiter]
-        Service[Business Logic Services]
-        Cron[Cron Engine - Daily Task Scheduler]
-    end
+## Stack
 
-    subgraph Database [Storage]
-        Prisma[Prisma ORM]
-        DB[(PostgreSQL Database)]
-    end
+**Backend (este repositório)**
+- [NestJS](https://nestjs.com/) 11 (TypeScript)
+- [Prisma](https://www.prisma.io/) 7 + PostgreSQL
+- Autenticação com Passport JWT (`bcrypt` para hash de senha)
+- Validação com `class-validator` / `class-transformer`
+- Rate limiting com `@nestjs/throttler`
+- Documentação OpenAPI/Swagger em `/docs`
 
-    UI -->|Ações do Usuário| RQ
-    UI -->|Persistência Local da Sessão| ZS
-    RQ -->|HTTP Requests / Bearer Token| API
-    API -->|Verificação de Limite de Requisições| Throttle
-    Throttle -->|Validação de Token| Guard
-    Guard -->|Dados Validados| Service
-    Cron -->|Processamento de Lançamentos Recorrentes| Service
-    Service --> Prisma
-    Prisma --> DB
-```
+**Frontend (repositório separado)**
+- Next.js 15 / React 19
+- Comunicação com a API via fetch wrapper em `lib/api.ts` (sem TanStack Query, Zustand, React Hook Form, Zod ou Axios)
 
----
-
-## 🛠️ Tecnologias Utilizadas
-
-### Back-End (API)
-*   **Framework:** [NestJS](https://nestjs.com/) (v11) - Arquitetura modular baseada em injeção de dependências.
-*   **ORM:** [Prisma](https://www.prisma.io/) (v7) - Interface type-safe com o banco de dados.
-*   **Banco de Dados:** PostgreSQL relacional.
-*   **Autenticação & Segurança:** Passport.js com criptografia de senhas via `bcrypt`, tokens JWT, e `@nestjs/throttler` para prevenção de abusos de requisições.
-*   **Validação:** `class-validator` e `class-transformer` para validação e tipagem rigorosa de DTOs nas requisições HTTP.
-*   **Agendamento:** `@nestjs/schedule` para o motor diário de geração de transações recorrentes.
-
-### Front-End (Web)
-*   **Framework:** [Next.js](https://nextjs.org/) (v16.2) com App Router e React 19.
-*   **Estilização:** Tailwind CSS v4 com variáveis nativas no Dark Mode e suporte a transições via Framer Motion.
-*   **Gerenciamento de Estado de Servidor:** [TanStack React Query v5](https://tanstack.com/query/latest) para controle de cache, paginação e sincronização assíncrona.
-*   **Gerenciamento de Estado Local:** [Zustand](https://github.com/pmndrs/zustand) com persistência automática no `localStorage` para manter o estado da sessão de treino ativa.
-*   **Formulários:** React Hook Form integrado com validação de esquemas via **Zod**.
-*   **Comunicação HTTP:** Axios com interceptores para injeção de tokens JWT e tratamento automático de desautenticação (HTTP 401).
-
----
-
-## 📂 Organização do Repositório
-
-O repositório está organizado de forma clara, separando as responsabilidades de cliente, servidor e automações:
+## Estrutura do repositório
 
 ```text
-├── .github/                  # Fluxos de Integração Contínua (CI/CD GitHub Actions)
-├── prisma/                   # Schema do banco de dados, sementes (seeds) e migrações
-├── src/                      # Módulos da aplicação (auth, finance, fitness, tasks, etc.)
+.
+├── prisma/                 # Schema, migrações e seed do banco (Prisma)
+├── src/
+│   ├── common/             # Config, decorators, filtros e utilitários
+│   ├── modules/            # Módulos NestJS (auth, users, categories, finance, recurring-transactions, ...)
+│   ├── prisma/             # Módulo/serviço Prisma
+│   ├── app.module.ts
+│   └── main.ts
 ├── package.json
-└── tsconfig.json             # Configurações do compilador TypeScript
+└── tsconfig.json
 ```
 
----
-
-## 🚀 Funcionalidades Principais
-
-### 1. Autenticação e Segurança
-*   Fluxo de registro e login com validação de senhas.
-*   **Rate Limiting:** Limitação de chamadas globais (máximo de 60 requisições por minuto por IP) e restrição extra nos endpoints críticos de criação de conta e login (limite de 5 tentativas por minuto) para mitigar ataques de força bruta.
-*   Middleware nativo no Next.js para restrição de acesso a rotas autenticadas.
-
-### 2. Módulo de Tarefas (`src/features/tasks`)
-*   **Organização de Atividades:** Lançamento de tarefas com título, descrição opcional, datas de início e término.
-*   **Controle de Prioridades:** Classificação em níveis `LOW` (Baixa), `MEDIUM` (Média) e `HIGH` (Alta), utilizando seletores customizados na interface de usuário.
-*   **Filtros e Paginação:** Busca textual integrada (case-insensitive) combinada com filtros de prioridade diretamente na URL.
-*   **Validação de Consistência:** Regras no Zod que impedem o agendamento de tarefas onde a data de encerramento seja anterior à data de início.
-
-### 3. Módulo Financeiro (`src/features/finance`)
-*   **Resumo Consolidado:** Dashboard de saldo disponível, total de entradas e saídas calculado de forma dinâmica para o mês de referência selecionado.
-*   **Lançamentos Manuais:** Associação de transações com descrição, valor, data, método de pagamento (débito ou crédito) e categorias.
-*   **Transações Recorrentes:** Agendamento de transações com frequências customizáveis (diária, semanal, quinzenal, mensal, anual) monitoradas pelo motor de tarefas automatizado (Cron) no back-end.
-*   **Gerenciador de Categorias:** Criação e remoção em tempo real de categorias organizadas por tipo (Receita, Despesa e Fitness) com suporte a Soft Delete.
-
-### 4. Módulo Fitness (`src/features/fitness`)
-*   **Fichas de Treino:** Elaboração de fichas de treino com nome e lista flexível de exercícios associados.
-*   **Treino Ativo com Cronômetro:** Início de sessão de treino ativa com persistência do cronômetro local e dados preenchidos mesmo se a página for recarregada.
-*   **Gerenciador Desacoplado de Exercícios:** Biblioteca unificada de exercícios dividida entre exercícios padrões do sistema e personalizados criados pelo usuário.
-*   **Registro de Séries (Set Log):** Lançamento de peso, repetições e indicação de falha muscular de forma rápida por exercício, permitindo alteração ou remoção de séries diretamente na sessão ativa.
-*   **Gráficos de Progressão:** Plotagem dinâmica em formato SVG nativo para análise histórica de evolução de cargas (Carga Máxima e Volume Total) por exercício.
-
-### 5. Integração Contínua (CI/CD)
-*   **GitHub Actions:** Pipeline automatizado configurado no arquivo `.github/workflows/ci.yml` responsável pela validação de novos commits e Pull Requests, garantindo a integridade dos builds do front-end e back-end.
-
----
-
-## ⚙️ Decisões de Design e Engenharia
-
-1.  **Modularização por Funcionalidade (Feature-Based):**
-    O front-end e o back-end são divididos por domínios (`auth`, `finance`, `fitness`, `tasks`). Isso isola as regras de negócio de cada contexto, otimizando o tempo de manutenção e a legibilidade do código.
-2.  **Abordagem de Estado Híbrido:**
-    O estado que depende de respostas do servidor é gerenciado pelo **TanStack React Query**, permitindo caching eficiente e invalidação automática apenas sob mudanças de dados. O estado local que requer persistência imediata (como a sessão de treino ativa) é mantido em uma store do **Zustand** com persistência em disco local (`localStorage`).
-3.  **Transações Isoladas para Automações Financeiras:**
-    O processamento diário das transações recorrentes é realizado através do recurso `$transaction` do Prisma no back-end. Caso ocorra qualquer falha na criação de uma transação automática ou na atualização de datas da tabela de recorrências, as alterações são revertidas em lote, preservando a consistência dos dados.
-4.  **Normalização de Fusos Horários:**
-    O utilitário `parseUTCToLocalDate` foi implementado para mitigar disparidades entre datas salvas em UTC no banco de dados e a conversão automática do fuso horário realizada pelos navegadores, exibindo as datas exatamente como informadas pelo usuário.
-
----
-
-## 🛠️ Como Executar o Projeto Localmente
+## Como executar localmente
 
 ### Pré-requisitos
-*   [Node.js](https://nodejs.org/) (versão 18 ou superior) instalado.
-*   Instância ativa do banco de dados PostgreSQL (local ou em container Docker).
 
----
+- [Node.js](https://nodejs.org/) 18+ (recomendado 20+)
+- PostgreSQL em execução (local ou Docker)
 
-### Passo 1: Configurando o Back-End
+### 1) Backend (este repositório)
 
-1.  Na raiz do repositório, instale as dependências necessárias:
-    ```bash
-    npm install
-    ```
-2.  Crie um arquivo chamado `.env` na raiz do repositório e configure as credenciais do seu banco de dados e a chave secreta de assinatura dos tokens JWT:
-    ```env
-    DATABASE_URL="postgresql://usuario:senha@localhost:5432/secondbrain?schema=public"
-    JWT_SECRET="sua_chave_secreta_e_segura_aqui"
-    PORT=3333
-    ```
-4.  Execute as migrações do banco de dados com o Prisma para estruturar as tabelas e gerar o cliente type-safe:
-    ```bash
-    npx prisma migrate dev
-    ```
-5.  *(Recomendado)* Popule o banco de dados com o script de sementes (seed) para gerar dados de simulação (como usuário convidado, categorias iniciais e histórico de treinos):
-    ```bash
-    npx prisma db seed
-    ```
-6.  Inicie o servidor de desenvolvimento do back-end:
-    ```bash
-    npm run start:dev
-    ```
-    O servidor estará ativo no endereço `http://localhost:3333`. Você pode consultar os endpoints mapeados no Swagger UI através do endereço `http://localhost:3333/docs`.
+1. Instale as dependências:
 
----
+   ```bash
+   npm install
+   ```
 
-### Passo 2: Configurando o Front-End
+2. Crie um arquivo `.env` na raiz do repositório:
 
-1.  Navegue até a pasta do cliente Next.js:
-    ```bash
-    cd ../frontend
-    ```
-2.  Instale as dependências do projeto:
-    ```bash
-    npm install
-    ```
-3.  Crie um arquivo `.env.local` na raiz do diretório `frontend` apontando para a URL da API:
-    ```env
-    NEXT_PUBLIC_API_URL="http://localhost:3333"
-    ```
-4.  Inicie a aplicação em modo de desenvolvimento:
-    ```bash
-    npm run dev
-    ```
-    Abra `http://localhost:3000` no seu navegador para utilizar a aplicação.
+   ```env
+   DATABASE_URL="postgresql://usuario:senha@localhost:5432/secondbrain?schema=public"
+   JWT_SECRET="uma_chave_secreta_segura"
+   PORT=3333
+   ```
 
----
+   - `DATABASE_URL` (obrigatória): conexão PostgreSQL.
+   - `JWT_SECRET` (obrigatória): segredo para assinar os tokens JWT.
+   - `PORT` (opcional): porta da API (padrão `8080` se omitida; use `3333` para alinhar com o frontend).
 
-## 📄 Licença
+3. Aplique as migrações do banco (também gera o Prisma Client):
+
+   ```bash
+   npx prisma migrate dev
+   ```
+
+4. (Opcional) Popule o banco com dados de demonstração:
+
+   ```bash
+   npx prisma db seed
+   ```
+
+   O seed cria um usuário de demonstração: `demo@secondbrain.com` / `senhaSegura123`. Ele também popula dados de exemplo de finanças e, atualmente, dados de outros domínios em estágio experimental (tarefas/fitness/nutrição) presentes no código — esses domínios não são produto suportado nesta versão.
+
+5. Inicie a API em modo desenvolvimento:
+
+   ```bash
+   npm run start:dev
+   ```
+
+   API disponível em `http://localhost:3333` (ou na porta configurada). Documentação Swagger em `http://localhost:3333/docs`.
+
+### 2) Frontend (repositório separado)
+
+> O frontend não faz parte deste repositório. Os passos abaixo assumem que você clonou o repositório do frontend (`my-second-brain-frontend`).
+
+1. No repositório do frontend, instale as dependências:
+
+   ```bash
+   npm install
+   ```
+
+2. Crie um arquivo `.env.local` no frontend:
+
+   ```env
+   NEXT_PUBLIC_API_URL="http://localhost:3333"
+   ```
+
+   (`NEXT_PUBLIC_API_URL` aponta para a URL da API; fallback padrão: `http://localhost:3333`.)
+
+3. Inicie o frontend:
+
+   ```bash
+   npm run dev
+   ```
+
+   Acesse `http://localhost:3000`.
+
+### Verificação manual (fluxo de login)
+
+Com backend e frontend rodando e o banco migrado:
+
+1. Abra `http://localhost:3000`.
+2. Crie uma conta (registro) ou use o usuário de seed (`demo@secondbrain.com` / `senhaSegura123`, se você executou o seed).
+3. Faça login — você deve ser autenticado e redirecionado para a área logada, confirmando que o frontend está se comunicando com a API (`NEXT_PUBLIC_API_URL`).
+
+Alternativa só com a API (Swagger): abra `http://localhost:3333/docs`, crie um usuário em `POST /users` e faça login em `POST /auth/login` para obter o token JWT.
+
+## Scripts úteis (backend)
+
+```bash
+npm run start:dev    # desenvolvimento (watch)
+npm run build        # gera Prisma Client + build Nest
+npm run start:prod   # executa build de produção (dist/main)
+npm run test         # testes unitários
+npm run test:e2e     # testes e2e
+npm run lint         # eslint
+```
+
+## Roadmap / não suportado nesta versão
+
+Os domínios abaixo **não fazem parte do produto suportado** nesta versão. Existem módulos/endpoints e modelos no código em estágio inicial/experimental (scaffolding), mas **não devem ser considerados prontos para uso**: não há garantia de completude, não há fluxos de frontend suportados para eles e podem mudar sem compatibilidade.
+
+- **Tarefas** — planejamento/gestão de tarefas (não implementado como produto suportado / roadmap).
+- **Fitness** — treinos, exercícios e acompanhamento fitness (não implementado como produto suportado / roadmap).
+- **Nutrição** — registro alimentar/metas nutricionais (não implementado como produto suportado / roadmap).
+
+Para esta versão, considere como produto apenas **autenticação + finanças** (categorias, transações, resumo/breakdown, gastos padrões/lançamento). Qualquer evolução nesses domínios será tratada em issues/specs futuras antes de ser considerada parte do produto suportado.
+
+## Licença
 
 Distribuído sob a licença [MIT](LICENSE).
