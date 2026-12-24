@@ -70,18 +70,10 @@ O repositório está organizado de forma clara, separando as responsabilidades d
 
 ```text
 ├── .github/                  # Fluxos de Integração Contínua (CI/CD GitHub Actions)
-├── backend/                  # Código fonte do servidor NestJS
-│   ├── prisma/               # Schema do banco de dados, sementes (seeds) e migrações
-│   ├── src/                  # Módulos da aplicação (auth, finance, fitness, tasks, etc.)
-│   └── tsconfig.json         # Configurações do compilador TypeScript
-│
-├── frontend/                 # Código fonte da aplicação web Next.js
-│   ├── src/
-│   │   ├── app/              # Estrutura de roteamento (App Router)
-│   │   ├── components/       # Componentes globais reutilizáveis
-│   │   ├── features/         # Lógica de negócio segmentada (auth, finance, fitness, tasks)
-│   │   └── lib/              # Helpers de formatação e utilitários globais
-│   └── tsconfig.json         # Configurações do compilador TypeScript
+├── prisma/                   # Schema do banco de dados, sementes (seeds) e migrações
+├── src/                      # Módulos da aplicação (auth, finance, fitness, tasks, etc.)
+├── package.json
+└── tsconfig.json             # Configurações do compilador TypeScript
 ```
 
 ---
@@ -140,15 +132,11 @@ O repositório está organizado de forma clara, separando as responsabilidades d
 
 ### Passo 1: Configurando o Back-End
 
-1.  Navegue até a pasta do servidor:
-    ```bash
-    cd backend
-    ```
-2.  Instale as dependências necessárias:
+1.  Na raiz do repositório, instale as dependências necessárias:
     ```bash
     npm install
     ```
-3.  Crie um arquivo chamado `.env` na raiz do diretório `backend` e configure as credenciais do seu banco de dados e a chave secreta de assinatura dos tokens JWT:
+2.  Crie um arquivo chamado `.env` na raiz do repositório e configure as credenciais do seu banco de dados e a chave secreta de assinatura dos tokens JWT:
     ```env
     DATABASE_URL="postgresql://usuario:senha@localhost:5432/secondbrain?schema=public"
     JWT_SECRET="sua_chave_secreta_e_segura_aqui"

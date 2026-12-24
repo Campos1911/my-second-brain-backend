@@ -9,10 +9,6 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        # Garante que todos os comandos rodem dentro da pasta backend
-        working-directory: backend
 
     steps:
       - name: Checkout repository
