@@ -10,7 +10,9 @@ import {
   ParseIntPipe,
   HttpCode,
   HttpStatus,
+  UseGuards,
 } from '@nestjs/common';
+import { AuthGuard } from '@nestjs/passport';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -20,6 +22,7 @@ import {
   ApiResponse,
   ApiQuery,
   ApiParam,
+  ApiBearerAuth,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
@@ -41,6 +44,8 @@ export class UsersController {
   }
 
   @Get()
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Listar todos os usuários (Admin/Interno)' })
   @ApiQuery({
     name: 'page',
@@ -66,6 +71,8 @@ export class UsersController {
   }
 
   @Get(':id')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Obter perfil de um usuário pelo ID' })
   @ApiParam({ name: 'id', description: 'ID do usuário (UUID)', type: String })
   @ApiResponse({ status: 200, description: 'Usuário retornado.' })
@@ -75,6 +82,8 @@ export class UsersController {
   }
 
   @Patch(':id')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Atualizar dados cadastrais do usuário' })
   @ApiParam({ name: 'id', description: 'ID do usuário (UUID)', type: String })
   @ApiResponse({ status: 200, description: 'Usuário atualizado com sucesso.' })
@@ -84,6 +93,8 @@ export class UsersController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Remover um usuário (Soft Delete)' })
   @ApiParam({ name: 'id', description: 'ID do usuário (UUID)', type: String })
   @ApiResponse({ status: 200, description: 'Usuário excluído com sucesso.' })
